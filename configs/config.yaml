@@ -1,0 +1,50 @@
+# Central configuration. Change behaviour here rather than in code.
+# Relative paths are resolved from the project root.
+
+project:
+  random_seed: 42
+
+paths:
+  catalog: configs/catalog.yaml
+  raw_data: data/raw/health_habits_raw.csv
+  processed_data: data/processed/health_habits_clean.csv
+  artifacts_dir: artifacts
+
+data_generation:
+  n_records: 5000        # total rows in the raw dataset (duplicates included)
+  dirty_rate: 0.03       # share of rows given realistic data-entry problems
+  label_noise_sd: 0.6    # randomness added to the synthetic health rule
+
+cleaning:
+  age_range: [18, 90]
+  bmi_range: [12, 60]
+  sleep_hours_range: [0, 16]
+
+split:
+  test_size: 0.2         # stratified on health_status
+
+embedding:
+  n_components: 8        # embedding dimensions produced per meal column
+  ngram_range: [1, 2]
+
+model:
+  cv_folds: 5            # stratified k-fold on the training set only
+  scoring: roc_auc
+  candidates:
+    - logistic_regression
+    - random_forest
+    - gradient_boosting
+
+tuning:
+  # Every combination in these grids becomes one trial. Models without a grid run once with defaults.
+  grids:
+    logistic_regression:
+      C: [0.1, 1.0, 10.0]
+    random_forest:
+      n_estimators: [200, 400]
+      min_samples_leaf: [1, 3]
+      max_depth: [null, 8]
+    gradient_boosting:
+      n_estimators: [100, 300]
+      learning_rate: [0.05, 0.1]
+      max_depth: [2, 3]

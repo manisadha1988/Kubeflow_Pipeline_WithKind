@@ -1,0 +1,700 @@
+# PIPELINE DEFINITION
+# Name: health-habits-training
+# Description: Generate, clean, engineer, split, tune hyperparameters, train and evaluate the health habits classifier.
+# Inputs:
+#    config_path: str [Default: '/app/configs/config.yaml']
+#    min_roc_auc: float [Default: 0.8]
+components:
+  comp-clean-data:
+    executorLabel: exec-clean-data
+    inputDefinitions:
+      artifacts:
+        raw_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        config_path:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        clean_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        cleaning_report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+  comp-engineer-features:
+    executorLabel: exec-engineer-features
+    inputDefinitions:
+      artifacts:
+        clean_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        config_path:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        features_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-evaluate-model:
+    executorLabel: exec-evaluate-model
+    inputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+        test_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        config_path:
+          parameterType: STRING
+        min_roc_auc:
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: NUMBER_DOUBLE
+  comp-for-loop-2:
+    dag:
+      outputs:
+        parameters:
+          pipelinechannel--tune-trial-Output:
+            valueFromParameter:
+              outputParameterKey: Output
+              producerSubtask: tune-trial
+      tasks:
+        tune-trial:
+          cachingOptions:
+            enableCache: true
+          componentRef:
+            name: comp-tune-trial
+          inputs:
+            artifacts:
+              train_data:
+                componentInputArtifact: pipelinechannel--split-data-train_data
+            parameters:
+              config_path:
+                componentInputParameter: pipelinechannel--config_path
+              trial:
+                componentInputParameter: pipelinechannel--loop-item-param-1
+          taskInfo:
+            name: tune-trial
+    inputDefinitions:
+      artifacts:
+        pipelinechannel--split-data-train_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        pipelinechannel--config_path:
+          parameterType: STRING
+        pipelinechannel--loop-item-param-1:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        pipelinechannel--tune-trial-Output:
+          parameterType: LIST
+  comp-generate-data:
+    executorLabel: exec-generate-data
+    inputDefinitions:
+      parameters:
+        config_path:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        raw_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-select-best:
+    executorLabel: exec-select-best
+    inputDefinitions:
+      parameters:
+        results:
+          parameterType: LIST
+    outputDefinitions:
+      artifacts:
+        report:
+          artifactType:
+            schemaTitle: system.Artifact
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: STRING
+  comp-split-data:
+    executorLabel: exec-split-data
+    inputDefinitions:
+      artifacts:
+        features_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        config_path:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        test_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        train_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-train-final-model:
+    executorLabel: exec-train-final-model
+    inputDefinitions:
+      artifacts:
+        train_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        best_trial:
+          parameterType: STRING
+        config_path:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+  comp-tune-trial:
+    executorLabel: exec-tune-trial
+    inputDefinitions:
+      artifacts:
+        train_data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        config_path:
+          parameterType: STRING
+        trial:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        Output:
+          parameterType: STRING
+deploymentSpec:
+  executors:
+    exec-clean-data:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - clean_data
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.3'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef clean_data(\n    config_path: str,\n    raw_data: dsl.Input[dsl.Dataset],\n\
+          \    clean_data: dsl.Output[dsl.Dataset],\n    cleaning_report: dsl.Output[dsl.Artifact],\n\
+          ):\n    \"\"\"Normalise, deduplicate and range-check the raw records.\"\"\
+          \"\n    import json\n\n    import pandas as pd\n\n    from health_habits.cleaning\
+          \ import clean_raw_dataset\n    from health_habits.config import load_config\n\
+          \n    config = load_config(config_path)\n    clean, report = clean_raw_dataset(pd.read_csv(raw_data.path),\
+          \ config.cleaning)\n    clean.to_csv(clean_data.path, index=False)\n   \
+          \ with open(cleaning_report.path, \"w\", encoding=\"utf-8\") as fh:\n  \
+          \      json.dump(report.as_dict(), fh, indent=2)\n    clean_data.metadata[\"\
+          rows\"] = int(len(clean))\n\n"
+        image: health-habits:0.1.0
+    exec-engineer-features:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - engineer_features
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.3'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef engineer_features(\n    config_path: str,\n    clean_data: dsl.Input[dsl.Dataset],\n\
+          \    features_data: dsl.Output[dsl.Dataset],\n):\n    \"\"\"Add row-wise\
+          \ derived features (diet score, exercise score, BMI band, ...).\"\"\"\n\
+          \    import pandas as pd\n\n    from health_habits.catalog import Catalog\n\
+          \    from health_habits.config import load_config\n    from health_habits.features\
+          \ import add_derived_features\n\n    config = load_config(config_path)\n\
+          \    catalog = Catalog.from_yaml(config.paths.catalog)\n    featured = add_derived_features(pd.read_csv(clean_data.path),\
+          \ catalog)\n    featured.to_csv(features_data.path, index=False)\n\n"
+        image: health-habits:0.1.0
+    exec-evaluate-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - evaluate_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.3'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef evaluate_model(\n    config_path: str,\n    model: dsl.Input[dsl.Model],\n\
+          \    test_data: dsl.Input[dsl.Dataset],\n    metrics: dsl.Output[dsl.Metrics],\n\
+          \    report: dsl.Output[dsl.Artifact],\n    min_roc_auc: float,\n) -> float:\n\
+          \    \"\"\"Score the held-out test set once. Fails the run if ROC AUC is\
+          \ below `min_roc_auc`.\"\"\"\n    import json\n\n    import joblib\n   \
+          \ import pandas as pd\n\n    from health_habits.modeling import evaluate_model\
+          \ as score_model\n    from health_habits.schema import FEATURE_COLUMNS,\
+          \ TARGET\n    from health_habits.splitting import encode_target\n\n    #\
+          \ Trusted input: the model artifact was written by the train_model step\
+          \ of this run.\n    pipeline = joblib.load(model.path)\n    test_df = pd.read_csv(test_data.path)\n\
+          \    result = score_model(pipeline, test_df[FEATURE_COLUMNS], encode_target(test_df[TARGET]))\n\
+          \n    for name in (\"accuracy\", \"precision\", \"recall\", \"f1\", \"roc_auc\"\
+          ):\n        metrics.log_metric(name, result[name])\n    with open(report.path,\
+          \ \"w\", encoding=\"utf-8\") as fh:\n        json.dump(result, fh, indent=2)\n\
+          \n    if result[\"roc_auc\"] < min_roc_auc:\n        raise ValueError(f\"\
+          Test ROC AUC {result['roc_auc']:.3f} is below the required {min_roc_auc:.3f}\"\
+          )\n    return float(result[\"roc_auc\"])\n\n"
+        image: health-habits:0.1.0
+    exec-generate-data:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - generate_data
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.3'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef generate_data(config_path: str, raw_data: dsl.Output[dsl.Dataset]):\n\
+          \    \"\"\"Create the synthetic raw dataset (including realistic entry errors).\"\
+          \"\"\n    from health_habits.catalog import Catalog\n    from health_habits.config\
+          \ import load_config\n    from health_habits.data_generation import generate_raw_dataset\n\
+          \n    config = load_config(config_path)\n    catalog = Catalog.from_yaml(config.paths.catalog)\n\
+          \    raw = generate_raw_dataset(config.data_generation, catalog, config.random_seed)\n\
+          \    raw.to_csv(raw_data.path, index=False)\n    raw_data.metadata[\"rows\"\
+          ] = int(len(raw))\n\n"
+        image: health-habits:0.1.0
+    exec-select-best:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - select_best
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.3'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef select_best(results: list[str], report: dsl.Output[dsl.Artifact])\
+          \ -> str:\n    \"\"\"Pick the trial with the highest CV score. Writes every\
+          \ trial to `report`.\"\"\"\n    import json\n\n    parsed = [json.loads(item)\
+          \ for item in results]\n    best = max(parsed, key=lambda r: r[\"cv_mean\"\
+          ])\n    ranked = sorted(parsed, key=lambda r: r[\"cv_mean\"], reverse=True)\n\
+          \    with open(report.path, \"w\", encoding=\"utf-8\") as fh:\n        json.dump({\"\
+          best\": best, \"trials\": ranked}, fh, indent=2)\n    return json.dumps({\"\
+          model\": best[\"model\"], \"params\": best[\"params\"]})\n\n"
+        image: health-habits:0.1.0
+    exec-split-data:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - split_data
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.3'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef split_data(\n    config_path: str,\n    features_data: dsl.Input[dsl.Dataset],\n\
+          \    train_data: dsl.Output[dsl.Dataset],\n    test_data: dsl.Output[dsl.Dataset],\n\
+          ):\n    \"\"\"Stratified train/test split. Only the training file is used\
+          \ for fitting.\"\"\"\n    import pandas as pd\n\n    from health_habits.config\
+          \ import load_config\n    from health_habits.splitting import split_frame\n\
+          \n    config = load_config(config_path)\n    train_df, test_df = split_frame(\n\
+          \        pd.read_csv(features_data.path),\n        test_size=config.split.test_size,\n\
+          \        seed=config.random_seed,\n    )\n    train_df.to_csv(train_data.path,\
+          \ index=False)\n    test_df.to_csv(test_data.path, index=False)\n    train_data.metadata[\"\
+          rows\"] = int(len(train_df))\n    test_data.metadata[\"rows\"] = int(len(test_df))\n\
+          \n"
+        image: health-habits:0.1.0
+    exec-train-final-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train_final_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.3'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train_final_model(\n    config_path: str,\n    train_data: dsl.Input[dsl.Dataset],\n\
+          \    best_trial: str,\n    model: dsl.Output[dsl.Model],\n):\n    \"\"\"\
+          Refit the selected trial on the full training set and save it.\"\"\"\n \
+          \   import joblib\n    import pandas as pd\n\n    from health_habits.config\
+          \ import load_config\n    from health_habits.modeling import train_final_model\
+          \ as fit_trial\n    from health_habits.schema import FEATURE_COLUMNS, TARGET\n\
+          \    from health_habits.splitting import encode_target\n    from health_habits.tuning\
+          \ import Trial\n\n    config = load_config(config_path)\n    trial = Trial.from_json(best_trial)\n\
+          \    train_df = pd.read_csv(train_data.path)\n    pipeline = fit_trial(\n\
+          \        train_df[FEATURE_COLUMNS],\n        encode_target(train_df[TARGET]),\n\
+          \        trial,\n        config.embedding,\n        config.random_seed,\n\
+          \    )\n    joblib.dump(pipeline, model.path)\n    model.metadata[\"model\"\
+          ] = trial.model\n    model.metadata[\"params\"] = trial.params\n\n"
+        image: health-habits:0.1.0
+    exec-tune-trial:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - tune_trial
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.18.3'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef tune_trial(config_path: str, train_data: dsl.Input[dsl.Dataset],\
+          \ trial: str) -> str:\n    \"\"\"Cross-validate one hyperparameter trial\
+          \ on the training data.\n\n    `trial` is a JSON string such as {\"model\"\
+          : \"random_forest\", \"params\": {...}}.\n    Returns the CV result as JSON.\
+          \ One of these runs per trial, in parallel.\n    \"\"\"\n    import json\n\
+          \n    import pandas as pd\n\n    from health_habits.config import load_config\n\
+          \    from health_habits.modeling import score_trial\n    from health_habits.schema\
+          \ import FEATURE_COLUMNS, TARGET\n    from health_habits.splitting import\
+          \ encode_target\n    from health_habits.tuning import Trial\n\n    config\
+          \ = load_config(config_path)\n    train_df = pd.read_csv(train_data.path)\n\
+          \    result = score_trial(\n        train_df[FEATURE_COLUMNS],\n       \
+          \ encode_target(train_df[TARGET]),\n        Trial.from_json(trial),\n  \
+          \      config.model,\n        config.embedding,\n        config.random_seed,\n\
+          \    )\n    return json.dumps(result)\n\n"
+        image: health-habits:0.1.0
+pipelineInfo:
+  description: Generate, clean, engineer, split, tune hyperparameters, train and evaluate
+    the health habits classifier.
+  name: health-habits-training
+root:
+  dag:
+    tasks:
+      clean-data:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-clean-data
+        dependentTasks:
+        - generate-data
+        inputs:
+          artifacts:
+            raw_data:
+              taskOutputArtifact:
+                outputArtifactKey: raw_data
+                producerTask: generate-data
+          parameters:
+            config_path:
+              componentInputParameter: config_path
+        taskInfo:
+          name: clean-data
+      engineer-features:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-engineer-features
+        dependentTasks:
+        - clean-data
+        inputs:
+          artifacts:
+            clean_data:
+              taskOutputArtifact:
+                outputArtifactKey: clean_data
+                producerTask: clean-data
+          parameters:
+            config_path:
+              componentInputParameter: config_path
+        taskInfo:
+          name: engineer-features
+      evaluate-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-evaluate-model
+        dependentTasks:
+        - split-data
+        - train-final-model
+        inputs:
+          artifacts:
+            model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train-final-model
+            test_data:
+              taskOutputArtifact:
+                outputArtifactKey: test_data
+                producerTask: split-data
+          parameters:
+            config_path:
+              componentInputParameter: config_path
+            min_roc_auc:
+              componentInputParameter: min_roc_auc
+        taskInfo:
+          name: evaluate-model
+      for-loop-2:
+        componentRef:
+          name: comp-for-loop-2
+        dependentTasks:
+        - split-data
+        inputs:
+          artifacts:
+            pipelinechannel--split-data-train_data:
+              taskOutputArtifact:
+                outputArtifactKey: train_data
+                producerTask: split-data
+          parameters:
+            pipelinechannel--config_path:
+              componentInputParameter: config_path
+        parameterIterator:
+          itemInput: pipelinechannel--loop-item-param-1
+          items:
+            raw: '["{\"model\": \"logistic_regression\", \"params\": {\"C\": 0.1}}",
+              "{\"model\": \"logistic_regression\", \"params\": {\"C\": 1.0}}", "{\"model\":
+              \"logistic_regression\", \"params\": {\"C\": 10.0}}", "{\"model\": \"random_forest\",
+              \"params\": {\"max_depth\": null, \"min_samples_leaf\": 1, \"n_estimators\":
+              200}}", "{\"model\": \"random_forest\", \"params\": {\"max_depth\":
+              null, \"min_samples_leaf\": 1, \"n_estimators\": 400}}", "{\"model\":
+              \"random_forest\", \"params\": {\"max_depth\": null, \"min_samples_leaf\":
+              3, \"n_estimators\": 200}}", "{\"model\": \"random_forest\", \"params\":
+              {\"max_depth\": null, \"min_samples_leaf\": 3, \"n_estimators\": 400}}",
+              "{\"model\": \"random_forest\", \"params\": {\"max_depth\": 8, \"min_samples_leaf\":
+              1, \"n_estimators\": 200}}", "{\"model\": \"random_forest\", \"params\":
+              {\"max_depth\": 8, \"min_samples_leaf\": 1, \"n_estimators\": 400}}",
+              "{\"model\": \"random_forest\", \"params\": {\"max_depth\": 8, \"min_samples_leaf\":
+              3, \"n_estimators\": 200}}", "{\"model\": \"random_forest\", \"params\":
+              {\"max_depth\": 8, \"min_samples_leaf\": 3, \"n_estimators\": 400}}",
+              "{\"model\": \"gradient_boosting\", \"params\": {\"learning_rate\":
+              0.05, \"max_depth\": 2, \"n_estimators\": 100}}", "{\"model\": \"gradient_boosting\",
+              \"params\": {\"learning_rate\": 0.05, \"max_depth\": 2, \"n_estimators\":
+              300}}", "{\"model\": \"gradient_boosting\", \"params\": {\"learning_rate\":
+              0.05, \"max_depth\": 3, \"n_estimators\": 100}}", "{\"model\": \"gradient_boosting\",
+              \"params\": {\"learning_rate\": 0.05, \"max_depth\": 3, \"n_estimators\":
+              300}}", "{\"model\": \"gradient_boosting\", \"params\": {\"learning_rate\":
+              0.1, \"max_depth\": 2, \"n_estimators\": 100}}", "{\"model\": \"gradient_boosting\",
+              \"params\": {\"learning_rate\": 0.1, \"max_depth\": 2, \"n_estimators\":
+              300}}", "{\"model\": \"gradient_boosting\", \"params\": {\"learning_rate\":
+              0.1, \"max_depth\": 3, \"n_estimators\": 100}}", "{\"model\": \"gradient_boosting\",
+              \"params\": {\"learning_rate\": 0.1, \"max_depth\": 3, \"n_estimators\":
+              300}}"]'
+        taskInfo:
+          name: hyperparameter-trials
+      generate-data:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-generate-data
+        inputs:
+          parameters:
+            config_path:
+              componentInputParameter: config_path
+        taskInfo:
+          name: generate-data
+      select-best:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-select-best
+        dependentTasks:
+        - for-loop-2
+        inputs:
+          parameters:
+            results:
+              taskOutputParameter:
+                outputParameterKey: pipelinechannel--tune-trial-Output
+                producerTask: for-loop-2
+        taskInfo:
+          name: select-best
+      split-data:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-split-data
+        dependentTasks:
+        - engineer-features
+        inputs:
+          artifacts:
+            features_data:
+              taskOutputArtifact:
+                outputArtifactKey: features_data
+                producerTask: engineer-features
+          parameters:
+            config_path:
+              componentInputParameter: config_path
+        taskInfo:
+          name: split-data
+      train-final-model:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train-final-model
+        dependentTasks:
+        - select-best
+        - split-data
+        inputs:
+          artifacts:
+            train_data:
+              taskOutputArtifact:
+                outputArtifactKey: train_data
+                producerTask: split-data
+          parameters:
+            best_trial:
+              taskOutputParameter:
+                outputParameterKey: Output
+                producerTask: select-best
+            config_path:
+              componentInputParameter: config_path
+        taskInfo:
+          name: train-final-model
+  inputDefinitions:
+    parameters:
+      config_path:
+        defaultValue: /app/configs/config.yaml
+        isOptional: true
+        parameterType: STRING
+      min_roc_auc:
+        defaultValue: 0.8
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.3

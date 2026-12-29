@@ -1,0 +1,50 @@
+# Food and exercise catalog.
+# Scores: +1 healthy, 0 neutral, -1 unhealthy.
+# Used by the synthetic data generator AND by feature engineering (diet_score,
+# exercise_score), so both always agree. Add a food here and it becomes a known
+# value; unknown foods are still accepted but score 0.
+
+meals:
+  morning:
+    oatmeal_with_fruit: 1
+    eggs_and_vegetables: 1
+    fruit_and_yogurt: 1
+    idli_with_sambar: 1
+    poha: 0
+    whole_wheat_toast: 0
+    cereal_with_milk: 0
+    paratha_with_butter: -1
+    coffee_and_biscuits: -1
+    fried_snacks: -1
+    skipped_meal: -1
+  afternoon:
+    dal_rice_and_vegetables: 1
+    grilled_chicken_salad: 1
+    quinoa_bowl: 1
+    chapati_with_dal: 0
+    rice_with_curry: 0
+    vegetable_sandwich: 0
+    pasta_with_cream_sauce: -1
+    burger_and_fries: -1
+    pizza: -1
+    sugary_soft_drink: -1
+    skipped_meal: -1
+  dinner:
+    grilled_fish_and_vegetables: 1
+    vegetable_soup_with_brown_rice: 1
+    dal_and_salad: 1
+    chapati_with_vegetables: 0
+    rice_and_curry: 0
+    noodles: -1
+    fried_chicken: -1
+    pizza: -1
+    late_night_snacks: -1
+    skipped_meal: -1
+
+exercise:
+  sedentary: -1.0
+  light_walk: 0.0
+  yoga: 0.5
+  sports: 0.8
+  gym: 1.0
+  running: 1.0
